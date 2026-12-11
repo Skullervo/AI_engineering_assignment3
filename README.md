@@ -13,7 +13,7 @@ Requires Python 3.11 or newer and the University network (or VPN).
 python3 -m venv .venv
 source .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env                   # put your Lehmus API key in .env
+cp .env.example .env                   # put your API key in .env
 python painter_critic.py
 ```
 
@@ -21,9 +21,8 @@ python painter_critic.py
 - One image per round: `round_001.png`, `round_002.png`, ...
 - Conversation log of agents: `conversation_log.txt`
 
-**AI model:**
-- Both agents utilize Gemma 4 31B on Lehmus AI through ADK's `LiteLlm` wrapper. 
-- The `DeprecationWarning` printed by `LoopAgent` is expected.
+**utilized AI model:**
+- Both agents utilize Gemma 4 31B through ADK's `LiteLlm` wrapper. 
 
 ## Subject prompt
 
@@ -34,23 +33,23 @@ python painter_critic.py
 
 **Items in figure**
 - Most items are simple geometric shapes. 
-- The stick figure is a deliberately harder element
-    - small, made of thin lines, with parts that must connect.
+- The stick figure is a deliberately harder element: small, made of thin lines, with parts that must connect.
 
 ## Design decisions
 
 **Workflow:**
-- Painter and Critic run inside `LoopAgent(sub_agents=[painter, critic`.
-- One round: the Painter draws or refines the image, then the Critic evaluates it.
-- The Critic gives qualitative feedback every round, so the drawing improves step by step. 
 - The script calls the ADK runner once, and all rounds happen inside that single call. 
 - The `async for` in `main()` reads event for logging.
+- Painter and Critic run inside `LoopAgent`.
+- One round: 
+  - The Painter draws or refines the image, then the Critic evaluates it.
+-   The Critic gives qualitative feedback every round, so the drawing improves step by step. 
 - The Critic has ADK's built-in `exit_loop` tool. 
 - Otherwise the loop ends at 30 rounds -> `max_iterations=30`.
 
 **Both agents see the canvas:**
-- Before every model call, ADK runs the callback `attach_canvas` (`before_model_callback` on both agents). 
-- Encodes the current canvas as a PNG and adds it to the request as an image part (`types.Part` with `inline_data`).
+- Before every `before_model_callback` on both agents, ADK runs the callback `attach_canvas`. 
+  - Encodes the current canvas as a PNG and adds it to the request as an image part (`types.Part` with `inline_data`).
 - Painter turn consists of several model calls, one after each tool call 
 - Painter sees the updated canvas after every shape it draws.
 
@@ -63,14 +62,12 @@ python painter_critic.py
 - The Critic reply is stored in `output_key="feedback"` and inserted into the Painter instruction through `{feedback}` on the next round.
 
 **Roles:** 
-- The Painter instruction includes precise numbers for placement rules and drawing rules. 
-- The Critic instruction holds a checklist, 
-  - feedback structure (WORKS WELL / PROBLEMS / NEXT STEPS) 
-  - the stopping rule
+- The Painter instructions includes precise numbers for how to work, placement rules and drawing rules. 
+- The Critic instruction holds a checklist and feedback structure (WORKS WELL / PROBLEMS / NEXT STEPS)
 
 **Short context:** 
 - Both agents use `include_contents="none"`
-  - model does not receive the conversation history of earlier rounds. 
+  - Ensure that model does not receive the conversation history of earlier rounds. 
 - Each call gets only the instruction (with the Critic latest feedback), the current canvas image and the tool calls of the ongoing turn. 
 
 **Painter tools (five):** 
@@ -79,11 +76,11 @@ python painter_critic.py
 
 | Tool | Used for |
 |---|---|
-| `fill_background` | Base color at the start (erases everything, so only on a blank canvas) |
+| `fill_background` | Base color at the start |
 | `draw_rectangle` | House body, door, window, chimney |
 | `draw_ellipse` | Sun, head of the stick figure |
 | `draw_triangle` | Roof |
-| `draw_line` | Thin details: body, arms and legs of the stick figure |
+| `draw_line` | Thin details -> body, arms and legs of the stick figure |
 
 **Saving images:** 
 - The Painter `after_agent_callback` saves `round_NNN.png` at the end of each Painter turn. 
@@ -93,29 +90,28 @@ python painter_critic.py
 
 The run took 5 rounds and the Critic stopped it itself with `exit_loop`.
 
-| Round | Critic's assessment of the image |
+| Round | Evaluator's assessment of the image |
 |---|---|
-| 1 | Sky, grass, sun, house body, roof and chimney correct. Window and door touch. Stick figure's limbs are crossing lines, not attached to a body |
-| 2 | Window and door separate. Stick figure stands below the grass line |
-| 3 | Stick figure has no recognizable head, limbs not attached to a body line |
-| 4 | Everything present, but a light green block is visible behind the figure |
-| 5 | All checklist items satisfied, loop ended |
+| 1 | The sky, grass, sun, house frame, roof, and chimney are correct. The window and door are touching each other. The stick figure's limbs are drawn as intersecting lines in an indistinct manner |
+| 2 | The window and door are separate. The stick figure stands below the grass line and lacks a head |
+| 3 | The stick figure has limbs and a head and it stands on the grass line, the limbs are not yet drawn correctly, as the stick figure has three legs |
+| 4 | All elements are present, but a light-green block is visible behind the figure |
+| 5 | All criteria on the checklist are met, the loop has ended |
 
 **What went well:**
 
-- The large elements were correct in round 1 and were not touched again.
+- The large elements were correct in round 2.
 - The drawing improves every round, and each change follows from a specific
-  line of the Critic's feedback in the log.
-- The Critic's feedback was based on the image and caught small details.
-- The Critic stopped on its own, well below the 30-round limit.
+  line of the Critics feedback in the log.
+- The Critics feedback was based on the image and caught small details.
+- The Critic stopped on its own, well below the 30 round limit.
 
 **What went wrong:**
 
-- The stick figure took four of the five rounds. Thin lines of a few pixels are
-  hard for the model to place and to see.
+- The stick figure took four of the five rounds. Thin lines of a few pixels are hard for the model to place and to see.
 - A fix created a new problem: 
-    - to move the figure, the Painter covered the old one with a light green rectangle that reached into the sky, which the Critic reported in round 4. 
-    - the Painter can only paint over, not erase.
+    - To move the figure, the Painter covered the old one with a light green rectangle that reached into the sky, which the Critic reported in round 4. 
+    - The Painter can only paint over, not erase.
 - The Critic's coordinates are unreliable: 
     - in round 4 it gave y up to 650 on a 200-pixel canvas. 
     - the Painter used the coordinates from its shape list instead.
