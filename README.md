@@ -7,7 +7,7 @@ Two ADK agents which draw a picture together.
 
 ## How to run
 
-Requires Python 3.11 or newer and the University network (or VPN).
+Requires Python 3.11 or newer
 
 ```bash
 python3 -m venv .venv
